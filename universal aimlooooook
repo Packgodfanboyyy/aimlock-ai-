@@ -1,0 +1,116 @@
+local UserInputService = game:GetService("UserInputService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+local isHoldingRMB = false
+local currentTarget = nil
+local loopConnection
+
+-- --- FOV Configuration ---
+local FOV_RADIUS = 120 -- Change this to make the circle bigger or smaller
+local FOV_COLOR = Color3.fromRGB(255, 0, 0) -- Red circle
+local FOV_THICKNESS = 1.5
+
+-- Create FOV Circle using Drawing API
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Thickness = FOV_THICKNESS
+FOVCircle.Color = FOV_COLOR
+FOVCircle.Radius = FOV_RADIUS
+FOVCircle.Filled = false
+FOVCircle.Visible = true
+
+-- --- GUI Setup ---
+local gui = Instance.new("ScreenGui")
+local textLabel = Instance.new("TextLabel")
+
+gui.Name = "CursorLockGui"
+gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+textLabel.Name = "LockStatusLabel"
+textLabel.Parent = gui
+textLabel.Text = "Cursor Unlocked"
+textLabel.Size = UDim2.new(0, 200, 0, 50)
+textLabel.Position = UDim2.new(0.5, -100, 0, 0)
+textLabel.TextScaled = true
+textLabel.BackgroundTransparency = 0.5
+textLabel.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+textLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+
+-- Function to find the closest player's head INSIDE the FOV circle
+local function getClosestHeadInFOV()
+    local closestPlayer = nil
+    local closestDistance = FOV_RADIUS
+    local mousePos = UserInputService:GetMouseLocation()
+
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild("Head") then
+            local head = player.Character.Head
+            -- Convert 3D world position to 2D screen position
+            local screenPos, onScreen = Camera:WorldToViewportPoint(head.Position)
+
+            if onScreen then
+                -- Calculate 2D distance between mouse and player head on screen
+                local distance = (Vector2.new(screenPos.X, screenPos.Y) - mousePos).Magnitude
+                
+                if distance < closestDistance then
+                    closestDistance = distance
+                    closestPlayer = head
+                end
+            end
+        end
+    end
+
+    return closestPlayer
+end
+
+-- Main loop for handling FOV movement and aiming
+local function onRenderStep()
+    -- Update FOV Circle Position to follow the mouse
+    local mousePos = UserInputService:GetMouseLocation()
+    FOVCircle.Position = mousePos
+
+    if isHoldingRMB then
+        -- If we don't have a target or the current target died/left, look for a new one
+        if not currentTarget or not currentTarget.Parent or not currentTarget.Parent:FindFirstChild("Humanoid") or currentTarget.Parent.Humanoid.Health <= 0 then
+            currentTarget = getClosestHeadInFOV()
+        end
+
+        if currentTarget then
+            -- Double check they are still within FOV limits while locking
+            local screenPos, onScreen = Camera:WorldToViewportPoint(currentTarget.Position)
+            local distance = (Vector2.new(screenPos.X, screenPos.Y) - mousePos).Magnitude
+
+            if onScreen and distance <= FOV_RADIUS then
+                Camera.CFrame = CFrame.new(Camera.CFrame.Position, currentTarget.Position)
+                textLabel.Text = "Cursor Locked"
+            else
+                -- Target went out of FOV bounds, lose track of them
+                currentTarget = nil
+                textLabel.Text = "Scanning..."
+            end
+        else
+            textLabel.Text = "Scanning..."
+        end
+    else
+        textLabel.Text = "Cursor Unlocked"
+    end
+end
+
+-- Bind the loop to RenderStepped so it updates perfectly with frame rates
+loopConnection = RunService.RenderStepped:Connect(onRenderStep)
+
+-- --- Input Handling ---
+UserInputService.InputBegan:Connect(function(input, gameProcessedEvent)
+    if not gameProcessedEvent and input.UserInputType == Enum.UserInputType.MouseButton2 then
+        isHoldingRMB = true
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then
+        isHoldingRMB = false
+        currentTarget = nil
+    end
+end)
